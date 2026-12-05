@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.16.4 - 2026-12-05
+
+### Changed
+- Search for a word that ends in a CJK character is faster. The query no longer adds a prefix `*` to such a word, because the `cjk unigram 1` index already holds the final character at the same position. Results, ranks and snippets are the same. On a 65,000-message index, 14 common two-character words took 1.17 ms (median) before and 0.53 ms after.
+
 ## v0.16.3 - 2026-11-27
 
 ### Fixed
