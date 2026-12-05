@@ -35,11 +35,31 @@ func terms(q string) []term {
 	}
 	return out
 }
+
+// FTS5 applies * to the final token. With messages_fts's cjk unigram 1,
+// the final CJK token is a unigram. Every bigram sharing that prefix is
+// co-located with the exact unigram, so prefix expansion adds no positions.
+// Ranges mirror fts5-cjk, including kana marks outside Unicode script tables.
+func endsWithCJK(word string) bool {
+	r, _ := utf8.DecodeLastRuneInString(word)
+	switch {
+	case r >= 0x4E00 && r <= 0x9FFF, r >= 0x3400 && r <= 0x4DBF,
+		r >= 0x20000 && r <= 0x3FFFD, r >= 0xF900 && r <= 0xFAFF,
+		r >= 0x3040 && r <= 0x30FF, r >= 0x31F0 && r <= 0x31FF,
+		r >= 0xFF66 && r <= 0xFF9F, r >= 0xAC00 && r <= 0xD7AF,
+		r >= 0x1100 && r <= 0x11FF, r >= 0x3130 && r <= 0x318F,
+		r >= 0x3005 && r <= 0x3007:
+		return true
+	default:
+		return false
+	}
+}
+
 func toFTS(q string) string {
 	var pos, neg []string
 	for _, t := range terms(q) {
 		w := `"` + strings.ReplaceAll(t.Word, `"`, ` `) + `"`
-		if !t.Phrase {
+		if !t.Phrase && !endsWithCJK(t.Word) {
 			w += "*"
 		}
 		if t.Negative {
