@@ -142,3 +142,78 @@ func keepFailedSources(db *sql.DB, files map[string]string, stats *syncStats, sc
 	}
 	return nil
 }
+
+// keepUnchanged makes a reparsed session replace only the messages that differ.
+// Deleting and reinserting a message leaves its old FTS entries behind, so a
+// whole-session reinsert on every change grows the index far past its content.
+// It returns how many leading messages are already stored, or -1 when the
+// path does not hold exactly this session and the caller must start over.
+func keepUnchanged(tx *sql.Tx, path string, s session) (int, error) {
+	rows, e := tx.Query("SELECT session_id,uid FROM sessions WHERE path=?", path)
+	if e != nil {
+		return 0, e
+	}
+	var sessionID int64
+	found := 0
+	for rows.Next() {
+		var uid string
+		if e = rows.Scan(&sessionID, &uid); e != nil {
+			break
+		}
+		found++
+		if uid != s.UID {
+			found = 2
+		}
+	}
+	if e == nil {
+		e = rows.Err()
+	}
+	rows.Close()
+	if e != nil || found != 1 {
+		return -1, e
+	}
+	rows, e = tx.Query("SELECT id,idx,ts,role,text,self FROM messages WHERE session_id=? ORDER BY idx,id", sessionID)
+	if e != nil {
+		return 0, e
+	}
+	kept, same := 0, true
+	var stale []int64
+	for rows.Next() {
+		var id int64
+		var ts, role, text sql.NullString
+		var idx, self sql.NullInt64
+		if e = rows.Scan(&id, &idx, &ts, &role, &text, &self); e != nil {
+			break
+		}
+		if same && kept < len(s.Messages) {
+			n := s.Messages[kept]
+			if idx.Int64 == int64(n.Index) && ts.String == n.TS && role.String == n.Role && text.String == n.Text && (self.Int64 != 0) == n.Self {
+				kept++
+				continue
+			}
+		}
+		same = false
+		stale = append(stale, id)
+	}
+	if e == nil {
+		e = rows.Err()
+	}
+	rows.Close()
+	if e != nil {
+		return 0, e
+	}
+	for _, id := range stale {
+		if _, e = tx.Exec("DELETE FROM messages WHERE id=?", id); e != nil {
+			return 0, e
+		}
+	}
+	return kept, nil
+}
+func removeSource(tx *sql.Tx, p string) error {
+	for _, q := range []string{"DELETE FROM messages WHERE session_id IN (SELECT session_id FROM sessions WHERE path=?)", "DELETE FROM sessions WHERE path=?", "DELETE FROM sources WHERE path=?"} {
+		if _, e := tx.Exec(q, p); e != nil {
+			return e
+		}
+	}
+	return nil
+}

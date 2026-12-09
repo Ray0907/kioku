@@ -200,3 +200,112 @@ func TestSyncCursorMissingStore(t *testing.T) {
 		t.Fatalf("restored store: %+v", s)
 	}
 }
+
+// A reparse that finds the same messages must leave their rows alone: every
+// delete and reinsert leaves dead entries behind in the FTS index.
+func TestSyncReparseKeepsUnchangedIDs(t *testing.T) {
+	for _, kind := range []struct{ name, field string }{
+		{"file", "mtime"}, {"cursor", "mtime"}, {"opencode", "updated"}, {"agy", "updated"}, {"hermes", "updated"},
+	} {
+		t.Run(kind.name, func(t *testing.T) {
+			_, idx, _ := sourceFixture(t, kind.name)
+			hermesSync(t, idx, false)
+			// Without a higher id in the table, a reinsert would be handed the same ids again.
+			hermesExec(t, idx, "INSERT INTO sessions(session_id,uid) VALUES(1000,'sentinel'); INSERT INTO messages(id,session_id,idx,ts,role,text) VALUES(1000,1000,0,'','user','sentinel')")
+			before := sourceMessageIDs(t, idx)
+			var session int64
+			if err := idx.QueryRow("SELECT session_id FROM sessions WHERE uid!='sentinel'").Scan(&session); err != nil {
+				t.Fatal(err)
+			}
+			hermesExec(t, idx, "UPDATE sources SET "+kind.field+"="+kind.field+"+1")
+			if s := hermesSync(t, idx, false); s.Changed != 1 {
+				t.Fatalf("reparse sync: %+v", s)
+			}
+			after := sourceMessageIDs(t, idx)
+			var sessionAfter int64
+			if err := idx.QueryRow("SELECT session_id FROM sessions WHERE uid!='sentinel'").Scan(&sessionAfter); err != nil {
+				t.Fatal(err)
+			}
+			if len(before) == 0 || !reflect.DeepEqual(before, after) || session != sessionAfter {
+				t.Fatalf("ids %v -> %v, session %d -> %d", before, after, session, sessionAfter)
+			}
+		})
+	}
+}
+
+func TestSyncRewriteReplacesOnlyChangedTail(t *testing.T) {
+	_, idx, path := sourceFixture(t, "file")
+	line := func(role, text, ts string) string {
+		return `{"type":"` + role + `","message":{"role":"` + role + `","content":[{"type":"text","text":"` + text + `"}]},"timestamp":"` + ts + `","cwd":"/work/demo","sessionId":"session"}` + "\n"
+	}
+	write := func(lines ...string) {
+		t.Helper()
+		data := ""
+		for _, l := range lines {
+			data += l
+		}
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	matches := func(word string) int {
+		t.Helper()
+		var n int
+		if err := idx.QueryRow("SELECT count(*) FROM messages_fts WHERE messages_fts MATCH ?", word).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	first := line("user", "synthetic question", "2026-09-27T10:00:00Z")
+	write(first, line("assistant", "walrus answer padded so the rewrite is shorter", "2026-09-27T10:01:00Z"), line("user", "walrus followup", "2026-09-27T10:02:00Z"))
+	hermesSync(t, idx, false)
+	hermesExec(t, idx, "INSERT INTO messages(id,session_id,idx,ts,role,text) VALUES(1000,1000,0,'','user','sentinel')")
+	before := sourceMessageIDs(t, idx)
+	// Shorter than before, so this is a rewrite and never an append.
+	write(first, line("assistant", "otter answer", "2026-09-27T10:01:00Z"))
+	if s := hermesSync(t, idx, false); s.Changed != 1 {
+		t.Fatalf("rewrite sync: %+v", s)
+	}
+	after := sourceMessageIDs(t, idx)
+	var count int
+	if err := idx.QueryRow("SELECT msg_count FROM sessions").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if len(before) != 4 || len(after) != 3 || after[0] != before[0] || after[2] != 1001 || count != 2 {
+		t.Fatalf("ids %v -> %v, msg_count=%d", before, after, count)
+	}
+	if matches("walrus") != 0 || matches("otter") != 1 || matches("synthetic") != 1 {
+		t.Fatalf("fts walrus=%d otter=%d synthetic=%d, want 0 1 1", matches("walrus"), matches("otter"), matches("synthetic"))
+	}
+}
+
+// Indexes written before version 8 carry dead FTS entries from whole-session reinserts.
+func TestSyncUpgradeCompactsFTS(t *testing.T) {
+	_, idx, _ := sourceFixture(t, "file")
+	hermesSync(t, idx, false)
+	for _, id := range []string{"1000", "1001", "1002"} {
+		hermesExec(t, idx, "INSERT INTO messages(id,session_id,idx,ts,role,text) VALUES("+id+",1000,0,'','user','sentinel')")
+	}
+	hermesExec(t, idx, "DELETE FROM messages WHERE id=1001")
+	segments := func() int {
+		t.Helper()
+		var n int
+		if err := idx.QueryRow("SELECT count(DISTINCT segid) FROM messages_fts_idx").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if segments() < 2 {
+		t.Fatalf("fixture has %d FTS segments, want several", segments())
+	}
+	hermesExec(t, idx, "UPDATE meta SET schema_version=7")
+	ids := sourceMessageIDs(t, idx)
+	hermesSync(t, idx, false)
+	var version int
+	if err := idx.QueryRow("SELECT schema_version FROM meta").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != 8 || segments() != 1 || !reflect.DeepEqual(ids, sourceMessageIDs(t, idx)) {
+		t.Fatalf("version=%d segments=%d ids %v -> %v, want 8, 1 and the same ids", version, segments(), ids, sourceMessageIDs(t, idx))
+	}
+}

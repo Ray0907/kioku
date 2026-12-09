@@ -472,11 +472,22 @@ func syncIndex(db *sql.DB, rebuild bool, progress func(int, int)) (syncStats, er
 			continue
 		}
 		if !appendOnly {
-			if e = removeSource(tx, p); e != nil {
+			kept, e := keepUnchanged(tx, p, s)
+			if e != nil {
 				return stats, e
 			}
-			if _, e = tx.Exec("INSERT INTO sessions(uid,harness,native_id,path,cwd,project,model,started,updated,msg_count) VALUES(?,?,?,?,?,?,?,?,?,?)", s.UID, s.Harness, s.NativeID, s.Path, s.CWD, s.Project, s.Model, s.Started, s.Updated, len(s.Messages)); e != nil {
-				return stats, e
+			if kept < 0 {
+				if e = removeSource(tx, p); e != nil {
+					return stats, e
+				}
+				if _, e = tx.Exec("INSERT INTO sessions(uid,harness,native_id,path,cwd,project,model,started,updated,msg_count) VALUES(?,?,?,?,?,?,?,?,?,?)", s.UID, s.Harness, s.NativeID, s.Path, s.CWD, s.Project, s.Model, s.Started, s.Updated, len(s.Messages)); e != nil {
+					return stats, e
+				}
+			} else {
+				if _, e = tx.Exec("UPDATE sessions SET harness=?,native_id=?,cwd=?,project=?,model=?,started=?,updated=?,msg_count=? WHERE uid=?", s.Harness, s.NativeID, s.CWD, s.Project, s.Model, s.Started, s.Updated, len(s.Messages), s.UID); e != nil {
+					return stats, e
+				}
+				s.Messages = s.Messages[kept:]
 			}
 		} else {
 			if _, e = tx.Exec("UPDATE sessions SET cwd=?,project=?,model=?,updated=?,msg_count=msg_count+? WHERE uid=?", s.CWD, s.Project, s.Model, s.Updated, len(s.Messages), s.UID); e != nil {
@@ -526,15 +537,23 @@ func syncIndex(db *sql.DB, rebuild bool, progress func(int, int)) (syncStats, er
 			return stats, e
 		}
 	}
-	if schemaVersion < 7 {
-		if _, e = tx.Exec("UPDATE meta SET schema_version=7"); e != nil {
+	// A rebuild deletes every row first, and indexes older than version 8 reinserted
+	// whole sessions on every reparse; both leave dead entries that FTS5 merges away slowly.
+	compact := rebuild || schemaVersion < 8
+	if compact {
+		if _, e = tx.Exec("INSERT INTO messages_fts(messages_fts) VALUES('optimize')"); e != nil {
+			return stats, e
+		}
+	}
+	if schemaVersion < 8 {
+		if _, e = tx.Exec("UPDATE meta SET schema_version=8"); e != nil {
 			return stats, e
 		}
 	}
 	if e = tx.Commit(); e != nil {
 		return stats, e
 	}
-	if rebuild {
+	if compact {
 		if _, e = db.Exec("VACUUM"); e != nil {
 			return stats, e
 		}
@@ -554,14 +573,7 @@ func syncIndex(db *sql.DB, rebuild bool, progress func(int, int)) (syncStats, er
 	timing("sync_counts", started)
 	return stats, rows.Err()
 }
-func removeSource(tx *sql.Tx, p string) error {
-	for _, q := range []string{"DELETE FROM messages WHERE session_id IN (SELECT session_id FROM sessions WHERE path=?)", "DELETE FROM sessions WHERE path=?", "DELETE FROM sources WHERE path=?"} {
-		if _, e := tx.Exec(q, p); e != nil {
-			return e
-		}
-	}
-	return nil
-}
+
 func age(ts string) string { return ageAt(ts, time.Now()) }
 func ageAt(ts string, now time.Time) string {
 	t, e := time.Parse(time.RFC3339Nano, ts)

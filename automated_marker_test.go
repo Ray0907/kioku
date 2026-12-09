@@ -56,7 +56,7 @@ func TestAutomatedMarkerPrompt(t *testing.T) {
 	defer db.Close()
 	var version int
 	var after int64
-	if err = db.QueryRow(`SELECT schema_version,(SELECT max(id) FROM messages) FROM meta`).Scan(&version, &after); err != nil || version != 7 || after != ids {
-		t.Fatalf("version=%d max id %d -> %d err=%v, want 7 and no rebuild", version, ids, after, err)
+	if err = db.QueryRow(`SELECT schema_version,(SELECT max(id) FROM messages) FROM meta`).Scan(&version, &after); err != nil || version != 8 || after != ids {
+		t.Fatalf("version=%d max id %d -> %d err=%v, want 8 and no rebuild", version, ids, after, err)
 	}
 }
