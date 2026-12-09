@@ -1,10 +1,17 @@
 # Changelog
 
-## Unreleased
+## v0.16.5 - 2026-12-09
 
 ### Fixed
 - The index no longer grows far past its content. When a session was re-read (an Antigravity, Hermes, OpenCode or Cursor session after any change, or a file whose modification time changed without growing), kioku deleted and reinserted every message, and each round left dead entries in the full-text index. A re-read now keeps the leading messages that are unchanged and replaces only the rest. On a 77,000-message index, touching every source reinserted 76,876 messages before and 2 after.
 - An existing index is compacted once on first run (FTS5 `optimize`, then VACUUM), and `kioku index --rebuild` now compacts too. The index moves to schema version 8. On that same index the file went from 277 MB to 76 MB in about 3 seconds, with the same search results.
+
+### Changed
+- Message and session row ids in the index now stay the same when a session is re-read. Refs and cursors are unaffected: they never used these ids.
+
+### Upgrade notes
+- The first run after upgrading holds the index's write lock while it compacts (about 3 seconds on a 277 MB index) and needs free disk space of about the index's size. Another kioku process that writes during that time waits up to 5 seconds.
+- Restart any kioku MCP server that was started before the upgrade. An older kioku can still open the index, but it reinserts whole sessions again.
 
 ## v0.16.4 - 2026-12-05
 
