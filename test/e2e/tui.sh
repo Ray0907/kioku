@@ -189,12 +189,12 @@ tmux new-session -d -x 120 -y 40 -s "htrunc-$$" "cd '$ROOT' && HOME='$HOME' KIOK
 sleep 1; tmux capture-pane -t "htrunc-$$" -p > "$SCREENS/tui-truncation.txt" 2>&1
 python3 - "$SCREENS/tui-truncation.txt" <<'PY' > "$TMP/truncation-check.txt"
 import sys
-rows=[x.rstrip('\\n') for x in open(sys.argv[1],encoding='utf8') if x.startswith((' › ✻ ', '   ✻ ', ' › ◇ ', '   ◇ ', ' › π ', '   π '))]
+rows=[x.rstrip('\\n') for x in open(sys.argv[1],encoding='utf8') if x.startswith(('› ✻ ', '  ✻ ', '› ◇ ', '  ◇ ', '› π ', '  π ')) and x[4:].startswith('cutprobe')]
 errors=[]
 if len(rows)!=3: errors.append(f'expected 3 hit rows, found {len(rows)}')
 for row in rows:
- agent=row[3]
- snippet=row[5:].split('  ')[0].rstrip()
+ agent=row[2]
+ snippet=row[4:].split('  ')[0].rstrip()
  if not snippet.endswith('…'): errors.append(f'{agent} hit row has no trailing ellipsis: {row}')
  token='supercalifragilisticexpialidocious'
  if token[:12] in snippet and token not in snippet: errors.append(f'{agent} row cuts Latin token: {row}')

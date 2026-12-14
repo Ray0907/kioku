@@ -21,7 +21,7 @@ shot() { # name query [keys...]
   sleep 1.5
   for k in "$@"; do tmux send-keys -t hsshot "$k"; sleep 0.4; done
   sleep 0.8
-  tmux capture-pane -e -p -t hsshot > "$WORK/$name.ansi"
+  tmux capture-pane -e -N -p -t hsshot > "$WORK/$name.ansi"
   python3 demo/ansi2html.py "$WORK/$name.ansi" "$WORK/$name.html"
   "$CHROME" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=2 \
     --window-size=1240,810 --screenshot="$ROOT/assets/$name.png" "file://$WORK/$name.html" >/dev/null 2>&1 || true  # Chrome exits non-zero on harmless macOS warnings

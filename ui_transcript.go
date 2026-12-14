@@ -44,6 +44,12 @@ func (m model) transcriptTitle(w int) string {
 	accent := strong.Foreground(lipgloss.Color(m.pal.acc))
 	dot := m.color(" · ", m.pal.muted)
 	right := m.color(m.readPercent(), m.pal.muted)
+	if m.toolsOpen {
+		if right != "" {
+			right += dot
+		}
+		right += accent.Render("tools")
+	}
 	if m.outline {
 		if right != "" {
 			right += dot
@@ -196,11 +202,16 @@ func (m *model) pageLines(w int) []string {
 			who = "asst"
 		}
 		selected := i == m.cursor
+		band := selected && !m.focus
 		isHit := active && m.hitIndex[x.Index]
 		context := !m.full && active && !isHit
 		edge, star := "  ", " "
-		if selected {
+		if band {
 			edge = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(m.pal.acc)).Render("▎") + " "
+			if isHit {
+				star = m.color("✱", m.pal.hit)
+			}
+		} else if selected {
 			star = lipgloss.NewStyle().Bold(true).Render("›")
 		} else if isHit {
 			star = m.color("✱", m.pal.hit)
@@ -218,7 +229,7 @@ func (m *model) pageLines(w int) []string {
 			}
 			roleText = style.Render(pad(who, 4))
 		}
-		if selected {
+		if band {
 			strong := lipgloss.NewStyle().Bold(true)
 			stampText = strong.Render(pad(clip(stamp, 5), 5))
 			roleText = strong.Render(pad(who, 4))
@@ -249,7 +260,7 @@ func (m *model) pageLines(w int) []string {
 			body = append(body[:contextLines-1:contextLines-1], clip(body[contextLines-1], textW-1)+"…")
 		}
 		selHex := m.pal.selbg
-		if selected && m.pulseTicks > 0 {
+		if band && m.pulseTicks > 0 {
 			selHex = m.pal.pulse
 		}
 		for j, line := range body {
@@ -257,12 +268,12 @@ func (m *model) pageLines(w int) []string {
 			if j > 0 {
 				p = continuation
 			}
-			line = m.paint(line, isHit, selected)
-			if (context || folded || (m.focus && !isHit)) && !selected {
+			line = m.paint(line, isHit, band)
+			if (context || folded || (m.focus && !isHit)) && !band {
 				line = m.dimUnstyled(line)
 			}
 			line = p + line
-			if selected {
+			if band {
 				line = m.bgRow(line, min(bodyW, textCol+textW+1), selHex)
 			}
 			lines = append(lines, clipANSI(line, bodyW))

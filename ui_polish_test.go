@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -139,7 +140,7 @@ func TestPolishResultGrouping(t *testing.T) {
 	for _, offset := range []int{0, 1} {
 		m.offset, m.sel = offset, 1
 		lines := strings.Split(ansi.Strip(m.View().Content), "\n")[m.headerRows():]
-		if offset == 0 && (!strings.Contains(lines[0], "✦ first") || !strings.Contains(lines[0], "long-projectname") || !strings.Contains(lines[1], "└ tool · second") || !strings.HasPrefix(strings.TrimSpace(strings.SplitN(lines[1], "second", 2)[1]), "·")) {
+		if offset == 0 && (!strings.Contains(lines[0], "✦ first") || !strings.Contains(lines[0], "long-projectname") || !strings.Contains(lines[1], "└ tool · second") || strings.Contains(strings.SplitN(lines[1], "second", 2)[1], "·")) {
 			t.Errorf("grouped tool result: %q\n%q", lines[0], lines[1])
 		}
 		if offset == 1 && !strings.Contains(lines[0], "✦ tool · second") {
@@ -206,5 +207,43 @@ func TestPolishHighlightBackgroundBeatsSelection(t *testing.T) {
 		if at < 0 || strings.LastIndex(row[:at], tc.bg) <= strings.LastIndex(row[:at], "48;2;41;54;71") {
 			t.Errorf("highlight background lost under selection: %q", row)
 		}
+	}
+}
+
+func TestPolishLeftRailFocusAndModeHints(t *testing.T) {
+	m := lookModel(false)
+	m.width, m.height = 100, 30
+	lines := strings.Split(ansi.Strip(m.View().Content), "\n")
+	// List and transcript selection markers align at column 0; agent glyph aligns at column 2.
+	listRow := lines[m.headerRows()]
+	titleRow := lines[m.layout().titleBar.y]
+	txRow := lines[m.layout().transcript.y]
+	if !strings.HasPrefix(listRow, "▎ "+agentMark("claude")+" ") || !strings.HasPrefix(titleRow, "  "+agentMark("claude")+" ") || !strings.HasPrefix(txRow, "▎ ") {
+		t.Fatalf("left rail misaligned:\nlist:  %q\ntitle: %q\ntx:    %q", listRow, titleRow, txRow)
+	}
+	// When the search box has focus, the transcript demotes its selection band to a quiet ›.
+	m.focus = true
+	rawFocus := m.View().Content
+	selBand := ansi.Style{}.BackgroundColor(lipgloss.Color(m.pal.selbg)).String()
+	focusLines := strings.Split(rawFocus, "\n")
+	txFocused := focusLines[m.layout().transcript.y]
+	if strings.Contains(txFocused, selBand) || strings.HasPrefix(ansi.Strip(txFocused), "▎") || !strings.Contains(ansi.Strip(txFocused), "›") {
+		t.Fatalf("focused query should quiet transcript selection: %q", ansi.Strip(txFocused))
+	}
+	// Full mode advertises v split in the footer; toolsOpen shows tools in the title bar.
+	m.focus, m.full, m.toolsOpen = false, true, true
+	view := ansi.Strip(m.View().Content)
+	vLines := strings.Split(view, "\n")
+	if !strings.Contains(vLines[len(vLines)-1], "v split") {
+		t.Fatalf("full mode footer missing v split: %q", vLines[len(vLines)-1])
+	}
+	if !strings.Contains(vLines[m.layout().titleBar.y], "tools") {
+		t.Fatalf("toolsOpen missing title bar indicator: %q", vLines[m.layout().titleBar.y])
+	}
+	// Empty results omit resume and outline actions from the footer.
+	m.rows, m.full = nil, false
+	emptyFooter := strings.Split(ansi.Strip(m.View().Content), "\n")[m.height-1]
+	if strings.Contains(emptyFooter, "resume") || strings.Contains(emptyFooter, "outline") {
+		t.Fatalf("empty footer should hide resume/outline: %q", emptyFooter)
 	}
 }

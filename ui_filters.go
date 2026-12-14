@@ -52,7 +52,7 @@ func (m model) filterChips() (visible []filterChip, hidden int) {
 		add(filterRange, 0, "◷", m.rng.label(), m.pal.acc, m.pal.key)
 	}
 	for i, p := range m.pens {
-		add(filterPen, i, "✎", p.word, "", m.pal.pens[p.color])
+		add(filterPen, i, "✎", p.word, m.pal.penFg[p.color], m.pal.pens[p.color])
 	}
 	const clear = " × "
 	const minChip = 7 // glyph, one cell of label and the clear affordance

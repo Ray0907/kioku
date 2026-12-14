@@ -73,12 +73,12 @@ func TestHelpOverlayAgentLegendOrderAndColors(t *testing.T) {
 		if !strings.Contains(ansi.Strip(line), "│ Agents ") {
 			continue
 		}
-		if i+len(legend) > len(lines) {
+		if i+1+len(legend) > len(lines) {
 			t.Fatal("agent legend cut off at bottom of screen")
 		}
 		color = 101
 		for offset, agents := range legend {
-			styled := lines[i+offset]
+			styled := lines[i+1+offset]
 			plain := ansi.Strip(styled)
 			for _, name := range agents {
 				mark := agentMark(strings.ToLower(name))
@@ -103,7 +103,7 @@ func TestHelpOverlayLayoutFitsPopupInterior(t *testing.T) {
 	for _, tc := range []struct {
 		width, boxWidth int
 		twoColumns      bool
-	}{{120, 72, true}, {72, 68, true}, {71, 67, true}, {70, 66, false}, {60, 56, false}} {
+	}{{120, 74, true}, {78, 74, true}, {74, 70, true}, {73, 69, false}, {60, 56, false}} {
 		m := lookModel(false)
 		m.width, m.height, m.help = tc.width, 28, true
 		r := m.helpRect()

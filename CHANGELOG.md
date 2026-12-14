@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.16.6 - 2026-12-14
+
+### Changed
+- TUI: the footer sits on a tinted bar with `enter` as the single highlighted primary action and unboxed secondary keys; empty results hide `resume` and `outline`, and full-screen mode shows `v split`.
+- TUI: the left `▎` focus rail aligns at column 0 across the search bar, result list and transcript; while the search box has focus, the transcript demotes its selection band to a quiet `›`, and selected hits keep their `✱` marker.
+- TUI: the `h` highlight and `d` date-range prompts share the search bar's tinted surface and `▎` focus indicator, with muted right-aligned hints.
+- TUI: the `?` help popup carries a `Shortcuts` title in its top frame, inline section dividers, wider column spacing and a four-column `Agents` legend.
+- TUI: empty-result headings use primary bold text with more specific wording for single-term and agent-filtered queries, and grouped sibling rows leave the project column blank.
+- TUI: dark-mode `muted` and `dim` tones are slightly brighter for contrast, highlight chips use matching foreground colours, and expanding tool output (`t`) shows `tools` in the transcript title.
+
 ## v0.16.5 - 2026-12-09
 
 ### Fixed

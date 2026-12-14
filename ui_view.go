@@ -80,7 +80,11 @@ func (m model) View() tea.View {
 			idx := m.offset + i
 			if idx >= len(m.rows) {
 				if idx < len(empty) {
-					b.WriteString(m.color("  "+empty[idx], m.pal.muted))
+					if idx == 0 {
+						b.WriteString("  " + strong.Render(empty[idx]))
+					} else {
+						b.WriteString("  " + m.styleEmptyHint(empty[idx]))
+					}
 				}
 				b.WriteString("\n")
 				continue
@@ -92,7 +96,7 @@ func (m model) View() tea.View {
 			if w >= 100 {
 				pjW = 17
 			}
-			sw := w - 5 - pjW - ageW - 2
+			sw := w - 4 - pjW - ageW - 2
 			grouped := i > 0 && x.UID != "" && m.rows[idx-1].UID == x.UID
 			raw := x.Snippet
 			if browse {
@@ -113,7 +117,7 @@ func (m model) View() tea.View {
 			}
 			projectName := ansi.Truncate(displayInline(x.Project), pjW-1, "…")
 			if grouped {
-				projectName = "·"
+				projectName = ""
 			}
 			project := m.color(projectName, metaColor)
 			when := m.color(fmt.Sprintf("%*s", ageW, age(x.TS)), metaColor)
@@ -129,14 +133,14 @@ func (m model) View() tea.View {
 			}
 			if grouped {
 				agent = m.color("└", m.pal.dim)
-				project = m.color(projectName, m.pal.dim)
+				project = ""
 			}
 			body := m.paint(sn, true, selected)
 			if m.focus && !selected {
 				body = m.dimUnstyled(body)
 			}
 			body = m.color(prefix, m.pal.dim) + body
-			row := " " + cursor + " " + agent + " " + pad(body, sw) + pad(project, pjW) + when + "  "
+			row := cursor + " " + agent + " " + pad(body, sw) + pad(project, pjW) + when + "  "
 			if band {
 				row = m.selectionRow(row, w)
 			}
@@ -157,17 +161,18 @@ func (m model) View() tea.View {
 	}
 	var promptCursorX int
 	if m.prompt == promptHighlight {
-		prefix := "  highlight ▸ "
-		val := displayInline(m.status)
-		promptCursorX = displayWidth(prefix) + displayWidth(val)
-		b.WriteString("  " + strong.Render("highlight ▸ ") + val + "  enter add · esc cancel")
+		var row string
+		row, promptCursorX = m.promptBar("highlight", displayInline(m.status), "enter add · esc cancel", w)
+		b.WriteString(row)
 	} else if m.prompt == promptRange {
-		prefix := "  range ▸ "
-		val := displayInline(m.status)
-		promptCursorX = displayWidth(prefix) + displayWidth(val)
-		b.WriteString("  " + strong.Render("range ▸ ") + val + "  since..until, e.g. 7d or 2026-10-01..2026-10-07 · enter set · esc cancel")
+		var row string
+		row, promptCursorX = m.promptBar("range", displayInline(m.status), "since..until, e.g. 7d or 2026-10-01..2026-10-07 · enter set · esc cancel", w)
+		b.WriteString(row)
 	} else if m.help {
-		b.WriteString("  esc or ? closes help · / or ctrl+f search · ctrl+c quits")
+		helpBar := "  " + strong.Render("esc") + m.color(" or ", m.pal.muted) + strong.Render("?") +
+			m.color(" closes help · ", m.pal.muted) + strong.Render("/") + m.color(" or ", m.pal.muted) +
+			strong.Render("ctrl+f") + m.color(" search · ", m.pal.muted) + strong.Render("ctrl+c") + m.color(" quits", m.pal.muted)
+		b.WriteString(m.bgRow(helpBar, w, m.pal.surf))
 	} else {
 		if m.status != "" {
 			b.WriteString("  " + strong.Render(clip(displayInline(m.status), w-4)) + "\n")
@@ -196,24 +201,67 @@ func (m model) View() tea.View {
 	return v
 }
 
+func (m model) promptBar(label, val, hint string, w int) (string, int) {
+	strong := lipgloss.NewStyle().Bold(true)
+	lead := strong.Foreground(lipgloss.Color(m.pal.acc)).Render("▎") + " "
+	prefix := lead + strong.Render(label) + m.color(" ▸ ", m.pal.muted)
+	cursorX := displayWidth("▎ "+label+" ▸ ") + displayWidth(val)
+	left := prefix + strong.Render(val)
+	right := m.color(hint, m.pal.muted)
+	if gap := w - displayWidth(left) - displayWidth(right) - 2; gap >= 2 {
+		return m.bgRow(left+strings.Repeat(" ", gap)+right+"  ", w, m.pal.surf), cursorX
+	}
+	rem := w - displayWidth(left) - 4
+	if rem > 4 {
+		left += "  " + m.color(clip(hint, rem), m.pal.dim)
+	}
+	return m.bgRow(left, w, m.pal.surf), cursorX
+}
+
+func (m model) styleEmptyHint(s string) string {
+	strong := lipgloss.NewStyle().Bold(true)
+	if rest, ok := strings.CutPrefix(s, "Press "); ok {
+		if key, tail, ok := strings.Cut(rest, " "); ok {
+			return m.color("Press ", m.pal.muted) + strong.Render(key) + m.color(" "+tail, m.pal.muted)
+		}
+	}
+	return m.color(s, m.pal.muted)
+}
+
 func (m model) footer(w int) string {
-	pairs := []string{"enter", "resume"}
+	hasRows := len(m.rows) > 0
+	var pairs []string
+	if hasRows {
+		pairs = append(pairs, "enter", "resume")
+	}
 	hint := ""
 	if m.focus {
 		pairs = append(pairs, "↓", "results", "tab", "agent", "ctrl+w", "del word")
 	} else {
 		pairs = append(pairs, "/", "search")
-		if _, total := m.hitPosition(); total > 1 {
-			pairs = append(pairs, "n/N", "next hit")
+		if m.full {
+			pairs = append(pairs, "v", "split")
 		}
-		pairs = append(pairs, "tab", "agent", "p", "proj", "d", "range", "O", "outline")
-		if len(m.rows) > 0 && m.rows[m.sel].ResumeCmd != "" && w >= 54 {
+		if hasRows {
+			if _, total := m.hitPosition(); total > 1 {
+				pairs = append(pairs, "n/N", "next hit")
+			}
+		}
+		pairs = append(pairs, "tab", "agent", "p", "proj", "d", "range")
+		if hasRows {
+			pairs = append(pairs, "O", "outline")
+		}
+		if hasRows && m.rows[m.sel].ResumeCmd != "" && w >= 54 {
 			hint = m.color("▸ "+ansi.Truncate(displayInline(m.rows[m.sel].ResumeCmd), 24, "…"), m.pal.dim)
 		}
 	}
-	style := lipgloss.NewStyle().Bold(true).Background(lipgloss.Color(m.pal.key))
+	strong := lipgloss.NewStyle().Bold(true)
+	primary := strong.Foreground(lipgloss.Color(m.pal.acc)).Background(lipgloss.Color(m.pal.selbg))
 	key := func(k, label string) string {
-		return style.Render(" "+k+" ") + " " + m.color(label, m.pal.muted)
+		if k == "enter" {
+			return primary.Render(" "+k+" ") + " " + strong.Render(label)
+		}
+		return strong.Render(k) + " " + m.color(label, m.pal.muted)
 	}
 	help := ""
 	if !m.focus {
@@ -233,9 +281,9 @@ func (m model) footer(w int) string {
 	}
 	left += help
 	if hint == "" {
-		return left
+		return m.bgRow(left, w, m.pal.surf)
 	}
-	return pad(left, end+2) + hint + "  "
+	return m.bgRow(pad(left, end+2)+hint+"  ", w, m.pal.surf)
 }
 func clipANSI(s string, w int) string {
 	if w <= 0 {
@@ -365,17 +413,6 @@ func (m model) pathLink(dir, shown string) string {
 
 // emptyHints names why nothing matched and lists only the fixes that apply to the current state.
 func (m model) emptyHints() []string {
-	var out []string
-	switch {
-	case m.rng.active():
-		out = append(out, "No message in this date range. Press D to clear it.")
-	case toFTS(m.q) != "":
-		out = append(out, "No message contains all of these words.")
-	case m.headerRows() > 2:
-		out = append(out, "No sessions match the current filters.")
-	default:
-		out = append(out, "No recent sessions.")
-	}
 	var positive, phrases int
 	var negatives []string
 	for _, t := range terms(m.q) {
@@ -388,6 +425,24 @@ func (m model) emptyHints() []string {
 		default:
 			positive++
 		}
+	}
+	var out []string
+	switch {
+	case m.rng.active():
+		out = append(out, "No message in this date range. Press D to clear it.")
+	case toFTS(m.q) != "":
+		switch {
+		case positive > 1:
+			out = append(out, "No message contains all of these words.")
+		case m.harness != "" && m.harness != "all":
+			out = append(out, fmt.Sprintf("No message in %s matches this search.", m.harness))
+		default:
+			out = append(out, "No message matches this search.")
+		}
+	case m.headerRows() > 2:
+		out = append(out, "No sessions match the current filters.")
+	default:
+		out = append(out, "No recent sessions.")
 	}
 	if positive > 1 {
 		out = append(out, "Drop a word to match more messages.")
